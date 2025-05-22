@@ -1,0 +1,13 @@
+from sqlalchemy import Column, String, JSON, Enum
+from sqlalchemy.dialects.postgresql import UUID
+import uuid
+from .base import Base
+
+class POExtractedData(Base):
+    __tablename__ = "po_extracted_data"
+
+    rpid = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    factory_id = Column(String, nullable=False)
+    # map_key = Column(String, nullable=False)    
+    map_val = Column(JSON, nullable=False)
+    creation_status = Column(Enum("submitted", "processed", name="po_creation_status_enum"), nullable=False)
