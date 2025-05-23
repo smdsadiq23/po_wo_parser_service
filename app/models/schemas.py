@@ -8,7 +8,7 @@ class MultiMappingInput(BaseModel):
     internal_taxonomy: str  # Comma-separated
     factory_keyword: str    # Comma-separated
     mode_type: str          # Comma-separated
-    regex_pattern: Optional[str] = None  # Comma-separated string input
+    regex_pattern: Optional[List[Optional[str]]] = None
 
 
 # Pydantic model for single record read/write
@@ -16,27 +16,15 @@ class MappingOutput(BaseModel):
     internal_taxonomy: Optional[str] = None
     factory_keyword: Optional[str] = None
     mode_type: Optional[Literal["auto", "manual"]] = None
-    regex_pattern: Optional[str] = None  # Single regex per record
+    regex_pattern: Optional[List[Optional[str]]] = None
 
 
-class PODetailsCreate(BaseModel):
-    factory_id: str
-    creation_status: Literal["submitted", "processed"]
-
-
-class PODetailsOut(BaseModel):
-    rpid: UUID
-    factory_id: str
-    creation_status: Literal["submitted", "processed"]
-
-
-# Pydantic schema for POExtractedData
+# Final schema for POExtractedData
 class POExtractedDataSchema(BaseModel):
     rpid: UUID
     factory_id: str
-    map_key: str
     map_value: Any
-    po_id: str
+    creation_status: Literal["submitted", "processed"]
 
     class Config:
         from_attributes = True
