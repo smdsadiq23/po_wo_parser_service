@@ -5,7 +5,9 @@ from typing import List, Dict, Any
 import pdfplumber
 from io import BytesIO
 import re
+from datetime import datetime
 
+# Models and DB
 from app.core.database import get_db
 from app.models.taxonomy_mapping import TaxonomyMapping
 from app.models.po_extracted_data import POExtractedData
@@ -13,10 +15,22 @@ from app.models.po_parsing_config import POParsingConfig
 
 router = APIRouter()
 
-
 def get_config_value(db, factory_id: str, key: str, default: str = None) -> str:
     row = db.query(POParsingConfig).filter_by(factory_id=factory_id, config_key=key).first()
     return row.config_value if row else default
+
+
+def is_number(value: str) -> bool:
+    return value and value.replace(",", "").replace(".", "").isdigit()
+
+
+def parse_date(value: str, input_format: str, output_format: str = "%Y-%m-%d") -> str:
+    try:
+        parsed_date = datetime.strptime(value, input_format)
+        return parsed_date.strftime(output_format)
+    except Exception as e:
+        print(f"[DEBUG] Failed to parse date '{value}' with format '{input_format}': {e}")
+        return value  # Fallback to raw value
 
 
 def get_ignored_labels(db, factory_id: str) -> set:
@@ -24,10 +38,6 @@ def get_ignored_labels(db, factory_id: str) -> set:
         factory_id=factory_id, config_key="ignore_color_label"
     ).all()
     return {r.config_value.lower() for r in ignored_rows}
-
-
-def is_number(value: str) -> bool:
-    return value and value.replace(",", "").replace(".", "").isdigit()
 
 
 def parse_flat_table(table, header_map, metadata, ignored_labels):
@@ -108,6 +118,13 @@ def parse_edi_line_items(full_text, metadata, db: Session, factory_id: str):
         print("[DEBUG] No EDI field mappings found.")
         return line_items
 
+    # Fetch output key names dynamically
+    output_keys = {
+        "color": get_config_value(db, factory_id, "output_key_color", "color"),
+        "size": get_config_value(db, factory_id, "output_key_size", "Line Item Dimension 1"),
+        "qty": get_config_value(db, factory_id, "output_key_qty", "Line Item Quantity")
+    }
+
     # Extract lines using dynamic regex
     lines = re.findall(regex_pattern, full_text, re.MULTILINE)
 
@@ -118,26 +135,71 @@ def parse_edi_line_items(full_text, metadata, db: Session, factory_id: str):
     print(f"[DEBUG] Found {len(lines)} EDI line items.")
 
     for groups in lines:
-        # Build item without including factory_id
         item = {**metadata}  # Start with metadata
 
         for key, idx in edi_mappings.items():
             try:
                 value = groups[idx].strip()
                 if key == "color":
-                    item["color"] = value
+                    item[output_keys["color"]] = value
                 elif key == "size":
-                    item["Line Item Dimension 1"] = value
+                    item[output_keys["size"]] = value
                 elif key == "qty":
-                    item["Line Item Quantity"] = value
+                    item[output_keys["qty"]] = value
                 else:
-                    item[key.title().replace("_", " ")] = value
+                    display_name = key.title().replace("_", " ")
+                    item[display_name] = value
             except IndexError:
                 item[key] = "N/A"
 
         line_items.append(item)
 
     return line_items
+
+
+def parse_matrix_based(factory_id: str, pdf, db: Session, metadata: dict, ignored_labels: set):
+    flat_rows = []
+
+    header_keyword = get_config_value(db, factory_id, "table_header_match", "Color/Size")
+    color_column_label = get_config_value(db, factory_id, "table_color_column", "Color").lower()
+    size_column_label = get_config_value(db, factory_id, "table_size_column", "Size").lower()
+    quantity_column_label = get_config_value(db, factory_id, "quantity_column_label", "Qty").lower()
+
+    for page_number, page in enumerate(pdf.pages):
+        print(f"[DEBUG] Parsing Page {page_number + 1}")
+        table = page.extract_table()
+        if not table or len(table) <= 1:
+            continue
+
+        headers = None
+        for row in table:
+            if row and any(header_keyword.lower() in (cell or "").lower() for cell in row):
+                headers = row
+                break
+        if not headers:
+            headers = table[0]
+
+        # Split single-cell header if required
+        if headers and len(headers) == 1 and isinstance(headers[0], str):
+            print("[DEBUG repr] Header content repr:", repr(headers[0]))
+            headers = re.split(r"\s{2,}|\n", headers[0])
+            print("[DEBUG] Split headers:", headers)
+
+        header_map = {h.strip().lower(): idx for idx, h in enumerate(headers) if h}
+
+        # Detect flat or matrix layout
+        is_flat = (
+            color_column_label in header_map and
+            size_column_label in header_map and
+            quantity_column_label in header_map
+        )
+
+        if is_flat:
+            flat_rows.extend(parse_flat_table(table, header_map, metadata, ignored_labels))
+        else:
+            flat_rows.extend(parse_matrix_table(table, headers, metadata, ignored_labels))
+
+    return flat_rows
 
 
 @router.post("/parse-po-and-map")
@@ -151,8 +213,9 @@ async def parse_po_and_map(
     with pdfplumber.open(BytesIO(file_bytes)) as pdf:
         full_text = "\n".join([page.extract_text() for page in pdf.pages if page.extract_text()])
 
-    # Extract metadata from full_text
+    # Step 1: Extract metadata from full_text
     metadata = {}
+
     mappings = db.query(TaxonomyMapping).filter_by(factory_id=factory_id).all()
     for m in mappings:
         key = m.internal_taxonomy
@@ -161,13 +224,25 @@ async def parse_po_and_map(
                 try:
                     match = re.search(m.regex_pattern, full_text)
                     if match:
-                        metadata[key] = match.group(1).strip()
+                        raw_value = match.group(1).strip()
+                        
+                        # Handle date fields dynamically
+                        if key == "RBT PO Document Date*":
+                            input_format = get_config_value(db, factory_id, "input_date_format", "%d/%m/%Y")
+                            output_format = get_config_value(db, factory_id, "output_date_format", "%Y-%m-%d")
+                            metadata[key] = parse_date(raw_value, input_format, output_format)
+                        elif key == "Confirmed Ex-Fty Date*":
+                            input_format = get_config_value(db, factory_id, "input_date_format", "%d/%m/%Y")
+                            output_format = get_config_value(db, factory_id, "output_date_format", "%Y-%m-%d")
+                            metadata[key] = parse_date(raw_value, input_format, output_format)                            
+                        else:
+                            metadata[key] = raw_value
                 except Exception as e:
                     print(f"Regex error for {key}: {e}")
             elif m.factory_keyword:
                 for line in full_text.splitlines():
                     if m.factory_keyword in line:
-                        val = line.split(m.factory_keyword)[-1].strip().strip(":").strip()
+                        val = line.split(m.factory_keyword)[-1].strip(":").strip()
                         metadata[key] = val
                         break
         elif m.mode_type == "manual":
@@ -178,87 +253,15 @@ async def parse_po_and_map(
     flat_rows = []
 
     if parser_type == "matrix":
-        # Matrix/Table-based parsing
-        header_keyword = get_config_value(db, factory_id, "table_header_match", "Color/Size")
-        color_column_label = get_config_value(db, factory_id, "table_color_column", "Color").lower()
-        size_column_label = get_config_value(db, factory_id, "table_size_column", "Size").lower()
-        quantity_column_label = get_config_value(db, factory_id, "quantity_column_label", "Qty").lower()
         ignored_labels = get_ignored_labels(db, factory_id)
-
-        for page_number, page in enumerate(pdf.pages):
-            print(f"[DEBUG] Parsing Page {page_number + 1}")
-            table = page.extract_table()
-            if not table or len(table) <= 1:
-                continue
-
-            headers = None
-            for row in table:
-                if row and any(header_keyword.lower() in (cell or "").lower() for cell in row):
-                    headers = row
-                    break
-            if not headers:
-                headers = table[0]
-
-            # Split single-cell header if required
-            if headers and len(headers) == 1 and isinstance(headers[0], str):
-                print("[DEBUG repr] Header content repr:", repr(headers[0]))
-                headers = re.split(r"\s{2,}|\n", headers[0])
-                print("[DEBUG] Split headers:", headers)
-
-            header_map = {h.strip().lower(): idx for idx, h in enumerate(headers) if h}
-            print("Extracted headers:", headers)
-            print("Header map:", header_map)
-
-            # Detect flat or matrix layout
-            is_flat = (
-                color_column_label in header_map and
-                size_column_label in header_map and
-                quantity_column_label in header_map
-            )
-
-            if is_flat:
-                flat_rows.extend(parse_flat_table(table, header_map, metadata, ignored_labels))
-            else:
-                flat_rows.extend(parse_matrix_table(table, headers, metadata, ignored_labels))
+        flat_rows = parse_matrix_based(factory_id, pdf, db, metadata, ignored_labels)
 
     elif parser_type == "edi":
         flat_rows = parse_edi_line_items(full_text, metadata, db, factory_id)
 
     else:
-        # Default behavior: Try matrix/table parsing
-        header_keyword = get_config_value(db, factory_id, "table_header_match", "Color/Size")
-        color_column_label = get_config_value(db, factory_id, "table_color_column", "Color").lower()
-        size_column_label = get_config_value(db, factory_id, "table_size_column", "Size").lower()
-        quantity_column_label = get_config_value(db, factory_id, "quantity_column_label", "Qty").lower()
         ignored_labels = get_ignored_labels(db, factory_id)
-
-        for page_number, page in enumerate(pdf.pages):
-            print(f"[DEBUG] Parsing Page {page_number + 1}")
-            table = page.extract_table()
-            if not table or len(table) <= 1:
-                continue
-
-            headers = None
-            for row in table:
-                if row and any(header_keyword.lower() in (cell or "").lower() for cell in row):
-                    headers = row
-                    break
-            if not headers:
-                headers = table[0]
-
-            header_map = {h.strip().lower(): idx for idx, h in enumerate(headers) if h}
-
-            # Detect flat or matrix layout
-            is_flat = (
-                color_column_label in header_map and
-                size_column_label in header_map and
-                quantity_column_label in header_map
-            )
-
-            if is_flat:
-                flat_rows.extend(parse_flat_table(table, header_map, metadata, ignored_labels))
-            else:
-                flat_rows.extend(parse_matrix_table(table, headers, metadata, ignored_labels))
+        flat_rows = parse_matrix_based(factory_id, pdf, db, metadata, ignored_labels)
 
     if not flat_rows:
         flat_rows.append({
