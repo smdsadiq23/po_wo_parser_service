@@ -1,7 +1,7 @@
 from fastapi import APIRouter, UploadFile, File, Form, Depends, HTTPException
 from sqlalchemy.orm import Session
 from uuid import uuid4
-from typing import List, Dict, Any
+from typing import List, Dict
 import pdfplumber
 from io import BytesIO
 import re
@@ -40,60 +40,180 @@ def get_ignored_labels(db, factory_id: str) -> set:
     return {r.config_value.lower() for r in ignored_rows}
 
 
-def parse_flat_table(table, header_map, metadata, ignored_labels):
-    result = []
-    color_idx = header_map.get("color")
-    size_idx = header_map.get("size")
-    qty_idx = header_map.get("qty")
-    if color_idx is None or size_idx is None or qty_idx is None:
-        return result
+def process_ref_no(ref_no: str) -> list:
+    if not ref_no:
+        return []
 
-    for row in table[1:]:
-        if not row or len(row) <= max(color_idx, size_idx, qty_idx):
-            continue
-        color = (row[color_idx] or "").strip().lower()
-        qty_val = row[qty_idx]
-        if color and color not in ignored_labels and is_number(qty_val):
-            result.append({
-                "color": row[color_idx].strip(),
-                "Line Item Dimension 1": row[size_idx].strip(),
-                **metadata,
-                "Line Item Quantity": qty_val.strip()
-            })
-    return result
+    # Stop at first space
+    ref_no = ref_no.split(" ", 1)[0]
+
+    # Split by comma
+    segments = ref_no.split(",")
+
+    if not segments:
+        return []
+
+    # First segment: take last 5 chars
+    first_segment = segments[0][-5:]
+    formatted_codes = [first_segment]
+
+    prefix = first_segment[0]
+    for seg in segments[1:]:
+        cleaned_seg = seg.strip()
+        if cleaned_seg:
+            formatted_code = f"{prefix}{cleaned_seg[:4]}"
+            formatted_codes.append(formatted_code)
+
+    return formatted_codes
 
 
 def parse_matrix_table(table, headers, metadata, ignored_labels):
     result = []
+
     raw_sizes = headers[1:]
     if raw_sizes and isinstance(raw_sizes[-1], str) and raw_sizes[-1].strip().lower() in {"total", "grand total"}:
         raw_sizes = raw_sizes[:-1]
     size_headers = [s.strip() if s else f"size_{i}" for i, s in enumerate(raw_sizes, start=1)]
 
+    # Get Color No.* field name and list
+    color_code_field = next((k for k in metadata.keys() if k == "Color No.*"), None)
+    color_code_list = metadata.get(color_code_field, []) if color_code_field else []
+
+    # Get PO Line-Item* field name
+    po_line_item_field = next((k for k in metadata.keys() if k == "PO Line-Item*"), None)
+
+    # Build valid colors list
+    seen_colors = {}
+    color_names = []
+    current_idx = 0
+
     for row in table[1:]:
         if not row or len(row) < 2:
             continue
-        color = row[0].strip().lower() if row[0] else None
-        if not color or color in ignored_labels:
+
+        color_cell = row[0]
+        qty_cell = row[1]
+
+        if not color_cell or not qty_cell:
             continue
+
+        color = color_cell.strip().lower()
+        qty_val = qty_cell.strip()
+
+        if not color or color in ignored_labels or not is_number(qty_val):
+            continue
+
+        if color not in seen_colors:
+            seen_colors[color] = current_idx
+            color_names.append(color)
+            current_idx += 1
+
+    # Map color names to codes
+    color_to_code = {}
+    for idx, color in enumerate(color_names):
+        try:
+            color_to_code[color] = color_code_list[idx]
+        except IndexError:
+            color_to_code[color] = "N/A"
+
+    # Build final items
+    for row in table[1:]:
+        if not row or len(row) < 2:
+            continue
+
+        color = row[0].strip().lower() if row[0] else None
+        qty_val = row[1].strip() if len(row) > 1 and row[1] else None
+
+        if not color or not qty_val or color in ignored_labels or not is_number(qty_val):
+            continue
+
+        if color not in color_to_code:
+            continue
+
         for idx, size in enumerate(size_headers, start=1):
             if idx >= len(row):
                 continue
             qty = row[idx]
             if is_number(qty):
-                result.append({
+                item = {
                     "color": color,
                     "Line Item Dimension 1": size,
-                    **metadata,
+                    **{k: v for k, v in metadata.items() if not re.match(r"PO Line-Item\..*", k)},
                     "Line Item Quantity": qty.strip()
-                })
+                }
+
+                if color_code_field:
+                    item[color_code_field] = color_to_code[color]
+                if po_line_item_field:
+                    item[po_line_item_field] = color_to_code[color]
+
+                result.append(item)
+
     return result
 
+
+def parse_matrix_based(factory_id: str, pdf, db: Session, metadata: dict, ignored_labels: set):
+    flat_rows = []
+
+    header_keyword = get_config_value(db, factory_id, "table_header_match", "Color/Size")
+    color_column_label = get_config_value(db, factory_id, "table_color_column", "Color").lower()
+    size_column_label = get_config_value(db, factory_id, "table_size_column", "Size").lower()
+    quantity_column_label = get_config_value(db, factory_id, "quantity_column_label", "Qty").lower()
+
+    for page in pdf.pages:
+        table = page.extract_table()
+        if not table or len(table) <= 1:
+            continue
+
+        headers = next((row for row in table if row and any(header_keyword.lower() in (cell or "").lower() for cell in row)), table[0])
+
+        # Handle single-cell headers
+        if len(headers) == 1 and isinstance(headers[0], str):
+            headers = re.split(r"\s{2,}|\n", headers[0])
+
+        header_map = {h.strip().lower(): i for i, h in enumerate(headers) if h}
+
+        is_flat = (
+            color_column_label in header_map and
+            size_column_label in header_map and
+            quantity_column_label in header_map
+        )
+
+        if is_flat:
+            flat_rows.extend(parse_flat_table(table, header_map, metadata, ignored_labels))
+        else:
+            flat_rows.extend(parse_matrix_table(table, headers, metadata, ignored_labels))
+
+    return flat_rows
+
+
+def parse_flat_table(table, header_map, metadata, ignored_labels):
+    result = []
+    color_idx = header_map.get("color")
+    size_idx = header_map.get("size")
+    qty_idx = header_map.get("qty")
+    if None in (color_idx, size_idx, qty_idx):
+        return result
+
+    for row in table[1:]:
+        if not row or max(color_idx, size_idx, qty_idx) >= len(row):
+            continue
+        color = row[color_idx].strip().lower()
+        if not color or color in ignored_labels:
+            continue
+        result.append({
+            "color": row[color_idx].strip(),
+            "Line Item Dimension 1": row[size_idx].strip(),
+            **metadata,
+            "Line Item Quantity": row[qty_idx].strip()
+        })
+
+    return result
 
 def parse_edi_line_items(full_text, metadata, db: Session, factory_id: str):
     line_items = []
 
-    # Fetch EDI-specific regex pattern
+    # Fetch EDI-specific regex pattern from DB
     regex_pattern = get_config_value(db, factory_id, "edi_regex_pattern")
     if not regex_pattern:
         print("[DEBUG] No EDI regex pattern found.")
@@ -118,88 +238,33 @@ def parse_edi_line_items(full_text, metadata, db: Session, factory_id: str):
         print("[DEBUG] No EDI field mappings found.")
         return line_items
 
-    # Fetch output key names dynamically
-    output_keys = {
-        "color": get_config_value(db, factory_id, "output_key_color", "color"),
-        "size": get_config_value(db, factory_id, "output_key_size", "Line Item Dimension 1"),
-        "qty": get_config_value(db, factory_id, "output_key_qty", "Line Item Quantity")
-    }
-
-    # Extract lines using dynamic regex
+    # Match lines using regex
     lines = re.findall(regex_pattern, full_text, re.MULTILINE)
-
     if not lines:
         print("[DEBUG] No EDI lines matched with regex.")
         return line_items
 
     print(f"[DEBUG] Found {len(lines)} EDI line items.")
 
-    for groups in lines:
-        item = {**metadata}  # Start with metadata
+    # Output key mapping
+    output_keys = {
+        "color": get_config_value(db, factory_id, "output_key_color", "color"),
+        "size": get_config_value(db, factory_id, "output_key_size", "Line Item Dimension 1"),
+        "qty": get_config_value(db, factory_id, "output_key_qty", "Line Item Quantity")
+    }
 
+    # Build each item
+    for groups in lines:
+        item = {**metadata}
         for key, idx in edi_mappings.items():
             try:
                 value = groups[idx].strip()
-                if key == "color":
-                    item[output_keys["color"]] = value
-                elif key == "size":
-                    item[output_keys["size"]] = value
-                elif key == "qty":
-                    item[output_keys["qty"]] = value
-                else:
-                    display_name = key.title().replace("_", " ")
-                    item[display_name] = value
+                item[output_keys.get(key, key.title().replace("_", " "))] = value
             except IndexError:
                 item[key] = "N/A"
-
         line_items.append(item)
 
     return line_items
-
-
-def parse_matrix_based(factory_id: str, pdf, db: Session, metadata: dict, ignored_labels: set):
-    flat_rows = []
-
-    header_keyword = get_config_value(db, factory_id, "table_header_match", "Color/Size")
-    color_column_label = get_config_value(db, factory_id, "table_color_column", "Color").lower()
-    size_column_label = get_config_value(db, factory_id, "table_size_column", "Size").lower()
-    quantity_column_label = get_config_value(db, factory_id, "quantity_column_label", "Qty").lower()
-
-    for page_number, page in enumerate(pdf.pages):
-        print(f"[DEBUG] Parsing Page {page_number + 1}")
-        table = page.extract_table()
-        if not table or len(table) <= 1:
-            continue
-
-        headers = None
-        for row in table:
-            if row and any(header_keyword.lower() in (cell or "").lower() for cell in row):
-                headers = row
-                break
-        if not headers:
-            headers = table[0]
-
-        # Split single-cell header if required
-        if headers and len(headers) == 1 and isinstance(headers[0], str):
-            print("[DEBUG repr] Header content repr:", repr(headers[0]))
-            headers = re.split(r"\s{2,}|\n", headers[0])
-            print("[DEBUG] Split headers:", headers)
-
-        header_map = {h.strip().lower(): idx for idx, h in enumerate(headers) if h}
-
-        # Detect flat or matrix layout
-        is_flat = (
-            color_column_label in header_map and
-            size_column_label in header_map and
-            quantity_column_label in header_map
-        )
-
-        if is_flat:
-            flat_rows.extend(parse_flat_table(table, header_map, metadata, ignored_labels))
-        else:
-            flat_rows.extend(parse_matrix_table(table, headers, metadata, ignored_labels))
-
-    return flat_rows
 
 
 @router.post("/parse-po-and-map")
@@ -210,13 +275,18 @@ async def parse_po_and_map(
 ):
     rpid = uuid4()
     file_bytes = await file.read()
+
     with pdfplumber.open(BytesIO(file_bytes)) as pdf:
         full_text = "\n".join([page.extract_text() for page in pdf.pages if page.extract_text()])
 
-    # Step 1: Extract metadata from full_text
+    # Step 1: Extract metadata
     metadata = {}
-
     mappings = db.query(TaxonomyMapping).filter_by(factory_id=factory_id).all()
+
+    map_po_line_item_to_color_code = get_config_value(
+        db, factory_id, "map_po_line_item_to_color_code", "False"
+    ).lower() == "true"
+
     for m in mappings:
         key = m.internal_taxonomy
         if m.mode_type == "auto":
@@ -225,8 +295,6 @@ async def parse_po_and_map(
                     match = re.search(m.regex_pattern, full_text)
                     if match:
                         raw_value = match.group(1).strip()
-                        
-                        # Handle date fields dynamically
                         if key == "RBT PO Document Date*":
                             input_format = get_config_value(db, factory_id, "input_date_format", "%d/%m/%Y")
                             output_format = get_config_value(db, factory_id, "output_date_format", "%Y-%m-%d")
@@ -234,7 +302,16 @@ async def parse_po_and_map(
                         elif key == "Confirmed Ex-Fty Date*":
                             input_format = get_config_value(db, factory_id, "input_date_format", "%d/%m/%Y")
                             output_format = get_config_value(db, factory_id, "output_date_format", "%Y-%m-%d")
-                            metadata[key] = parse_date(raw_value, input_format, output_format)                            
+                            metadata[key] = parse_date(raw_value, input_format, output_format)
+                        elif re.match(r"Color No\..*", key):
+                            mapped_colors = process_ref_no(raw_value)
+                            metadata[key] = mapped_colors
+                        elif re.match(r"PO Line-Item\..*", key):
+                            if map_po_line_item_to_color_code:
+                                mapped_line_items = process_ref_no(raw_value)
+                                metadata[key] = mapped_line_items
+                            else:
+                                metadata[key] = raw_value
                         else:
                             metadata[key] = raw_value
                 except Exception as e:
@@ -243,31 +320,35 @@ async def parse_po_and_map(
                 for line in full_text.splitlines():
                     if m.factory_keyword in line:
                         val = line.split(m.factory_keyword)[-1].strip(":").strip()
-                        metadata[key] = val
+                        if re.match(r"Color No\..*", key):
+                            metadata[key] = process_ref_no(val)
+                        elif re.match(r"PO Line-Item\..*", key):
+                            metadata[key] = process_ref_no(val)
+                        else:
+                            metadata[key] = val
                         break
         elif m.mode_type == "manual":
             metadata[key] = m.factory_keyword
 
+    # Parse based on parser type
     parser_type = get_config_value(db, factory_id, "parser_type", "default")
-
     flat_rows = []
 
     if parser_type == "matrix":
         ignored_labels = get_ignored_labels(db, factory_id)
         flat_rows = parse_matrix_based(factory_id, pdf, db, metadata, ignored_labels)
-
     elif parser_type == "edi":
         flat_rows = parse_edi_line_items(full_text, metadata, db, factory_id)
-
     else:
         ignored_labels = get_ignored_labels(db, factory_id)
         flat_rows = parse_matrix_based(factory_id, pdf, db, metadata, ignored_labels)
 
+    # Fallback if no rows found
     if not flat_rows:
         flat_rows.append({
             "color": "N/A",
             "Line Item Dimension 1": "N/A",
-            **metadata,
+            **{k: v for k, v in metadata.items() if not re.match(r"Color No\..*|PO Line-Item\..*", k)},
             "Line Item Quantity": metadata.get("po qty", "N/A")
         })
 
