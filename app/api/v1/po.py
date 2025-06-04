@@ -67,7 +67,7 @@ def get_ignored_labels(db, factory_id: str) -> set:
 #     return formatted_codes
 
 
-def parse_matrix_table(table, headers, metadata, ignored_labels, color_regex, color_no_regex, po_line_item_regex, style_regex, style_no_regex):
+def parse_matrix_table(table, headers, metadata, ignored_labels, color_regex, color_no_regex, style_regex, style_no_regex):
     result = []
 
     raw_sizes = headers[1:]
@@ -75,6 +75,7 @@ def parse_matrix_table(table, headers, metadata, ignored_labels, color_regex, co
         raw_sizes = raw_sizes[:-1]
     size_headers = [s.strip() if s else f"size_{i}" for i, s in enumerate(raw_sizes, start=1)]
 
+    polineitem = 1
     for row in table[1:]:
         if not row or len(row) < 2:
             continue
@@ -89,26 +90,28 @@ def parse_matrix_table(table, headers, metadata, ignored_labels, color_regex, co
         extracted_color = raw_code
         if color_regex:
             match = re.search(color_regex, raw_code)
-            if match:
+            if match:                
                 extracted_color = match.group(1).strip()
             else:
                 extracted_color = "N/A"
 
-        extracted_color_no = raw_code
+        extracted_color_no = raw_code    
         if color_no_regex:
             match = re.search(color_no_regex, raw_code)
             if match:
                 extracted_color_no = match.group(1).strip()
+                extracted_po_line_item = str(polineitem)
+                polineitem += 1
             else:
                 extracted_color_no = "N/A"
 
-        extracted_po_line_item = raw_code
-        if po_line_item_regex:
-            match = re.search(po_line_item_regex, raw_code)
-            if match:
-                extracted_po_line_item = match.group(1).strip()
-            else:
-                extracted_po_line_item = "N/A"
+        # extracted_po_line_item = raw_code
+        # if po_line_item_regex:
+        #     match = re.search(po_line_item_regex, raw_code)
+        #     if match:
+        #         extracted_po_line_item = match.group(1).strip()
+        #     else:
+        #         extracted_po_line_item = "N/A"
 
         extracted_style = raw_code
         if style_regex:
@@ -181,7 +184,7 @@ def parse_matrix_based(factory_id: str, pdf, db: Session, metadata: dict, ignore
         if is_flat:
             flat_rows.extend(parse_flat_table(table, header_map, metadata, ignored_labels))
         else:
-            flat_rows.extend(parse_matrix_table(table, headers, metadata, ignored_labels, color_regex, color_no_regex, po_line_item_regex, style_regex, style_no_regex))
+            flat_rows.extend(parse_matrix_table(table, headers, metadata, ignored_labels, color_regex, color_no_regex, style_regex, style_no_regex))
 
     return flat_rows
 
