@@ -1,6 +1,6 @@
 # app/models/taxonomy_mapping.py
 from sqlalchemy import Column, String, Enum
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import UUID, JSONB
 import uuid
 from .base import Base
 
@@ -12,4 +12,4 @@ class TaxonomyMapping(Base):
     internal_taxonomy = Column(String, nullable=False)
     factory_keyword = Column(String, nullable=False)
     mode_type = Column(Enum("auto", "manual", name="mode_type_enum"), nullable=False)
-    regex_pattern = Column(String, nullable=True)
+    regex_pattern = Column(JSONB, nullable=True)
