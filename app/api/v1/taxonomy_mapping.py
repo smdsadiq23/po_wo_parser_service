@@ -5,11 +5,12 @@ from typing import List
 from app.core.database import get_db
 from app.models.taxonomy_mapping import TaxonomyMapping 
 from app.models.schemas import MultiMappingInput, MappingOutput
+from app.auth.dependencies import get_current_user
 
 router = APIRouter()
 
 @router.post("/", response_model=dict)
-def create_multi_mapping(payload: MultiMappingInput, db: Session = Depends(get_db)):
+def create_multi_mapping(payload: MultiMappingInput, db: Session = Depends(get_db), user_id: str = Depends(get_current_user)):
     internal_taxonomies = [v.strip() for v in payload.internal_taxonomy.split(",")]
     factory_keywords = [v.strip() for v in payload.factory_keyword.split(",")]
     mode_types = [v.strip() for v in payload.mode_type.split(",")]
@@ -43,11 +44,11 @@ def create_multi_mapping(payload: MultiMappingInput, db: Session = Depends(get_d
     return {"message": f"{len(created)} mappings created", "data": created}
 
 @router.get("/{factory_id}", response_model=List[MappingOutput])
-def get_factory_mappings(factory_id: str, db: Session = Depends(get_db)):
+def get_factory_mappings(factory_id: str, db: Session = Depends(get_db), user_id: str = Depends(get_current_user)):
     return db.query(TaxonomyMapping).filter_by(factory_id=factory_id).all()
 
 @router.put("/{factory_id}/{rpid}", response_model=MappingOutput)
-def update_mapping(factory_id: str, rpid: UUID, data: MappingOutput, db: Session = Depends(get_db)):
+def update_mapping(factory_id: str, rpid: UUID, data: MappingOutput, db: Session = Depends(get_db), user_id: str = Depends(get_current_user)):
     mapping = db.query(TaxonomyMapping).filter_by(factory_id=factory_id, rpid=rpid).first()
     if not mapping:
         raise HTTPException(status_code=404, detail="Mapping not found")
@@ -62,7 +63,7 @@ def update_mapping(factory_id: str, rpid: UUID, data: MappingOutput, db: Session
     return mapping
 
 @router.delete("/{factory_id}/{rpid}")
-def delete_mapping(factory_id: str, rpid: UUID, db: Session = Depends(get_db)):
+def delete_mapping(factory_id: str, rpid: UUID, db: Session = Depends(get_db), user_id: str = Depends(get_current_user)):
     mapping = db.query(TaxonomyMapping).filter_by(factory_id=factory_id, rpid=rpid).first()
     if not mapping:
         raise HTTPException(status_code=404, detail="Mapping not found")

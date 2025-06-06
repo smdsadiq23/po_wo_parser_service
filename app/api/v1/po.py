@@ -6,6 +6,7 @@ import pdfplumber
 from io import BytesIO
 import re
 from datetime import datetime
+from app.auth.dependencies import get_current_user
 
 # Models and DB
 from app.core.database import get_db
@@ -273,7 +274,8 @@ def parse_edi_line_items(full_text, metadata, db: Session, factory_id: str):
 async def parse_po_and_map(
     factory_id: str = Form(...),
     file: UploadFile = File(...),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    user_id: str = Depends(get_current_user)
 ):
     rpid = uuid4()
     file_bytes = await file.read()
