@@ -23,23 +23,19 @@ def get_current_user(request: Request, db: Session = Depends(get_mysql_db)):
         raise HTTPException(status_code=401, detail="Token missing")
 
     # 3. Decrypt
-    decrypted = decrypt_token(auth_token)
-    print(f"[DEBUG] Decrypted token = {decrypted}")
+    decrypted = decrypt_token(auth_token)    
     if not decrypted:
         raise HTTPException(status_code=401, detail="Token decryption failed")
 
-    # 4. Decode JWT and extract userId
+    # 4. Decode JWT and extract userId (Decode disabled)
     try:
         # payload = jwt.decode(decrypted, JWT_SECRET, algorithms=["HS256"])
         # print("[DEBUG] JWT payload =", payload)
-        payload = jwt.decode(decrypted, JWT_SECRET, algorithms=["HS256"], options={"verify_signature": False})
-        print("[DEBUG] JWT payload =", payload)        
+        payload = jwt.decode(decrypted, JWT_SECRET, algorithms=["HS256"], options={"verify_signature": False})    
         user_id = payload.get("userId")
     except ExpiredSignatureError:
-        print("[DEBUG] Token expired")
         raise HTTPException(status_code=401, detail="Token expired")
     except Exception as e:
-        print(f"[DEBUG] JWT decode failed: {e}")
         raise HTTPException(status_code=401, detail="Invalid token")
 
     # 5. Validate in DB
