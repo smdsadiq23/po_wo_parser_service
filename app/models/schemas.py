@@ -13,6 +13,7 @@ class MultiMappingInput(BaseModel):
 
 # Pydantic model for single record read/write
 class MappingOutput(BaseModel):
+    rpid: Optional[UUID] = None
     internal_taxonomy: Optional[str] = None
     factory_keyword: Optional[str] = None
     mode_type: Optional[Literal["auto", "manual"]] = None
