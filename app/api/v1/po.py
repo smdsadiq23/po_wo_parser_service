@@ -11,13 +11,13 @@ from app.auth.dependencies import get_current_user
 # Models and DB
 from app.core.database import get_db
 from app.models.taxonomy_mapping import TaxonomyMapping
-from app.models.po_extracted_data import POExtractedData
-from app.models.po_parsing_config import POParsingConfig
+from app.models.extracted_data import ExtractedData
+from app.models.parsing_config import ParsingConfig
 
 router = APIRouter()
 
-def get_config_value(db, factory_id: str, key: str, default: str = None) -> str:
-    row = db.query(POParsingConfig).filter_by(factory_id=factory_id, config_key=key).first()
+def get_config_value(db, factory_id: str, doc_type: str, key: str, default: str = None) -> str:
+    row = db.query(ParsingConfig).filter_by(factory_id=factory_id, doc_type=doc_type, config_key=key).first()
     return row.config_value if row else default
 
 
@@ -34,9 +34,9 @@ def parse_date(value: str, input_format: str, output_format: str = "%Y-%m-%d") -
         return value  # Fallback to raw value
 
 
-def get_ignored_labels(db, factory_id: str) -> set:
-    ignored_rows = db.query(POParsingConfig).filter_by(
-        factory_id=factory_id, config_key="ignored_label"
+def get_ignored_labels(db, factory_id: str, doc_type: str) -> set:
+    ignored_rows = db.query(ParsingConfig).filter_by(
+        factory_id=factory_id, doc_type=doc_type, config_key="ignored_label"
     ).all()
     return {r.config_value.lower() for r in ignored_rows}
 
@@ -150,18 +150,18 @@ def parse_matrix_table(table, headers, metadata, ignored_labels, color_regex, co
     return result
 
 
-def parse_matrix_based(factory_id: str, pdf, db: Session, metadata: dict, ignored_labels: set):
+def parse_matrix_based(factory_id: str, pdf, db: Session, metadata: dict, ignored_labels: set, doc_type: str):
     flat_rows = []
 
-    header_keyword = get_config_value(db, factory_id, "table_header_match", "Color/Size")
-    color_column_label = get_config_value(db, factory_id, "table_color_column", "Color").lower()
-    size_column_label = get_config_value(db, factory_id, "table_size_column", "Size").lower()
-    quantity_column_label = get_config_value(db, factory_id, "quantity_column_label", "Qty").lower()
-    color_regex = get_config_value(db, factory_id, "color_regex", "Color*").lower()
-    color_no_regex = get_config_value(db, factory_id, "color_no_regex", "Color No.*").lower()
-    po_line_item_regex = get_config_value(db, factory_id, "po_line_item_regex", "PO Line-Item*").lower()
-    style_regex = get_config_value(db, factory_id, "style_regex", "Style*").lower()
-    style_no_regex = get_config_value(db, factory_id, "style_no_regex", "Style No.*").lower()
+    header_keyword = get_config_value(db, factory_id, doc_type, "table_header_match", "Color/Size")
+    color_column_label = get_config_value(db, factory_id, doc_type, "table_color_column", "Color").lower()
+    size_column_label = get_config_value(db, factory_id, doc_type, "table_size_column", "Size").lower()
+    quantity_column_label = get_config_value(db, factory_id, doc_type, "quantity_column_label", "Qty").lower()
+    color_regex = get_config_value(db, factory_id, doc_type, "color_regex", "Color*").lower()
+    color_no_regex = get_config_value(db, factory_id, doc_type, "color_no_regex", "Color No.*").lower()
+    # po_line_item_regex = get_config_value(db, factory_id, "po_line_item_regex", "PO Line-Item*").lower()
+    style_regex = get_config_value(db, factory_id, doc_type, "style_regex", "Style*").lower()
+    style_no_regex = get_config_value(db, factory_id, doc_type, "style_no_regex", "Style No.*").lower()
 
     for page in pdf.pages:
         table = page.extract_table()
@@ -213,20 +213,21 @@ def parse_flat_table(table, header_map, metadata, ignored_labels):
 
     return result
 
-def parse_edi_line_items(full_text, metadata, db: Session, factory_id: str):
+def parse_edi_line_items(full_text, metadata, db: Session, factory_id: str, doc_type: str):
     line_items = []
 
     # Fetch EDI-specific regex pattern from DB
-    regex_pattern = get_config_value(db, factory_id, "edi_regex_pattern")
+    regex_pattern = get_config_value(db, factory_id, doc_type, "edi_regex_pattern")
     if not regex_pattern:
         print("[DEBUG] No EDI regex pattern found.")
         return line_items
 
     # Fetch EDI field mappings (group index per field)
     edi_mappings = {}
-    rows = db.query(POParsingConfig).filter(
-        POParsingConfig.factory_id == factory_id,
-        POParsingConfig.config_key.like("edi_field_%")
+    rows = db.query(ParsingConfig).filter(
+        ParsingConfig.factory_id == factory_id,
+        ParsingConfig.doc_type == doc_type,
+        ParsingConfig.config_key.like("edi_field_%")
     ).all()
 
     for row in rows:
@@ -251,9 +252,9 @@ def parse_edi_line_items(full_text, metadata, db: Session, factory_id: str):
 
     # Output key mapping
     output_keys = {
-        "color": get_config_value(db, factory_id, "output_key_color", "Color*"),
-        "size": get_config_value(db, factory_id, "output_key_size", "Line Item Dimension 1*"),
-        "qty": get_config_value(db, factory_id, "output_key_qty", "Line Item Quantity*")
+        "color": get_config_value(db, factory_id, doc_type, "output_key_color", "Color*"),
+        "size": get_config_value(db, factory_id, doc_type, "output_key_size", "Line Item Dimension 1*"),
+        "qty": get_config_value(db, factory_id, doc_type, "output_key_qty", "Line Item Quantity*")
     }
 
     # Build each item
@@ -273,6 +274,7 @@ def parse_edi_line_items(full_text, metadata, db: Session, factory_id: str):
 @router.post("/parse-po-and-map")
 async def parse_po_and_map(
     factory_id: str = Form(...),
+    # doc_type: str = Form(...),
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     user_id: str = Depends(get_current_user)
@@ -285,7 +287,7 @@ async def parse_po_and_map(
 
     # Step 1: Extract metadata
     metadata = {}
-    mappings = db.query(TaxonomyMapping).filter_by(factory_id=factory_id).all()
+    mappings = db.query(TaxonomyMapping).filter_by(factory_id=factory_id, doc_type="po").all()
 
     # map_po_line_item_to_color_code = get_config_value(
     #     db, factory_id, "map_po_line_item_to_color_code", "False"
@@ -297,27 +299,23 @@ async def parse_po_and_map(
         if ftykey is not None:
             if m.mode_type == "auto":
                 if m.regex_pattern:
+                    pattern = m.regex_pattern[0] if isinstance(m.regex_pattern, list) else m.regex_pattern
+                    if not isinstance(pattern, str):
+                        print(f"[DEBUG] Skipping regex for {key} due to invalid pattern type: {type(pattern)}")
+                        continue
+
                     try:
-                        match = re.search(m.regex_pattern, full_text)
+                        match = re.search(pattern, full_text)
                         if match:
                             raw_value = match.group(1).strip()
                             if key == "RBT PO Document Date*":
-                                input_format = get_config_value(db, factory_id, "input_date_format", "%d/%m/%Y")
-                                output_format = get_config_value(db, factory_id, "output_date_format", "%Y-%m-%d")
+                                input_format = get_config_value(db, factory_id, "po", "input_date_format", "%d/%m/%Y")
+                                output_format = get_config_value(db, factory_id, "po", "output_date_format", "%Y-%m-%d")
                                 metadata[key] = parse_date(raw_value, input_format, output_format)
                             elif key == "Confirmed Ex-Fty Date*":
-                                input_format = get_config_value(db, factory_id, "input_date_format", "%d/%m/%Y")
-                                output_format = get_config_value(db, factory_id, "output_date_format", "%Y-%m-%d")
+                                input_format = get_config_value(db, factory_id, "po", "input_date_format", "%d/%m/%Y")
+                                output_format = get_config_value(db, factory_id, "po", "output_date_format", "%Y-%m-%d")
                                 metadata[key] = parse_date(raw_value, input_format, output_format)
-                            # elif re.match(r"Color No\..*", key):
-                            #     mapped_colors = process_ref_no(raw_value)
-                            #     metadata[key] = mapped_colors
-                            # elif re.match(r"PO Line-Item\..*", key):
-                            #     if map_po_line_item_to_color_code:
-                            #         mapped_line_items = process_ref_no(raw_value)
-                            #         metadata[key] = mapped_line_items
-                            #     else:
-                            #         metadata[key] = raw_value
                             else:
                                 metadata[key] = raw_value
                     except Exception as e:
@@ -337,17 +335,17 @@ async def parse_po_and_map(
                 metadata[key] = m.factory_keyword
 
     # Parse based on parser type
-    parser_type = get_config_value(db, factory_id, "parser_type", "default")
+    parser_type = get_config_value(db, factory_id, "po", "parser_type", "default")
     flat_rows = []
 
     if parser_type == "matrix":
-        ignored_labels = get_ignored_labels(db, factory_id)
-        flat_rows = parse_matrix_based(factory_id, pdf, db, metadata, ignored_labels)
+        ignored_labels = get_ignored_labels(db, factory_id, "po",)
+        flat_rows = parse_matrix_based(factory_id, pdf, db, metadata, ignored_labels, "po",)
     elif parser_type == "edi":
-        flat_rows = parse_edi_line_items(full_text, metadata, db, factory_id)
+        flat_rows = parse_edi_line_items(full_text, metadata, db, factory_id, "po",)
     else:
-        ignored_labels = get_ignored_labels(db, factory_id)
-        flat_rows = parse_matrix_based(factory_id, pdf, db, metadata, ignored_labels)
+        ignored_labels = get_ignored_labels(db, factory_id, "po",)
+        flat_rows = parse_matrix_based(factory_id, pdf, db, metadata, ignored_labels, "po",)
 
     # Fallback if no rows found
     if not flat_rows:
@@ -358,11 +356,12 @@ async def parse_po_and_map(
             "Line Item Quantity*": metadata.get("po qty", "N/A")
         })
 
-    db.add(POExtractedData(
+    db.add(ExtractedData(
         rpid=rpid,
-        factory_id=factory_id,
+        factory_id=factory_id,        
         map_val=flat_rows,
-        creation_status="submitted"
+        creation_status="submitted",
+        doc_type="po"
     ))
     db.commit()
 

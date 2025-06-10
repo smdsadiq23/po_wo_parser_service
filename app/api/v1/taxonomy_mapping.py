@@ -25,12 +25,13 @@ def create_multi_mapping(payload: MultiMappingInput, db: Session = Depends(get_d
     created = []
     for i in range(len(internal_taxonomies)):
         row = TaxonomyMapping(
-            rpid=uuid4(),
+            rpid=uuid4(),            
             factory_id=payload.factory_id,
             internal_taxonomy=internal_taxonomies[i],
             factory_keyword=factory_keywords[i],
             mode_type=mode_types[i],
-            regex_pattern=regex_patterns[i]
+            regex_pattern=regex_patterns[i],
+            doc_type=payload.doc_type
         )
         db.add(row)
         created.append({
@@ -43,9 +44,9 @@ def create_multi_mapping(payload: MultiMappingInput, db: Session = Depends(get_d
     db.commit()
     return {"message": f"{len(created)} mappings created", "data": created}
 
-@router.get("/{factory_id}", response_model=List[MappingOutput])
-def get_factory_mappings(factory_id: str, db: Session = Depends(get_db), user_id: str = Depends(get_current_user)):
-    return db.query(TaxonomyMapping).filter_by(factory_id=factory_id).all()
+@router.get("/{factory_id}/{doc_type}", response_model=List[MappingOutput])
+def get_factory_mappings(factory_id: str, doc_type:str, db: Session = Depends(get_db), user_id: str = Depends(get_current_user)):
+    return db.query(TaxonomyMapping).filter_by(factory_id=factory_id, doc_type=doc_type).all()
 
 @router.put("/{factory_id}/{rpid}", response_model=MappingOutput)
 def update_mapping(factory_id: str, rpid: UUID, data: MappingOutput, db: Session = Depends(get_db), user_id: str = Depends(get_current_user)):

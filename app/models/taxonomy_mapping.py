@@ -13,3 +13,4 @@ class TaxonomyMapping(Base):
     factory_keyword = Column(String, nullable=False)
     mode_type = Column(Enum("auto", "manual", name="mode_type_enum"), nullable=False)
     regex_pattern = Column(JSONB, nullable=True)
+    doc_type = Column(Enum("po", "wo", "other", name="doc_type_enum"), nullable=False)
