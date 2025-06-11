@@ -7,7 +7,7 @@ class MultiMappingInput(BaseModel):
     factory_id: str
     internal_taxonomy: str
     factory_keyword: str
-    mode_type: Literal["auto", "manual"]
+    mode_type: str
     regex_pattern: Optional[List[Optional[str]]] = None
     doc_type: Literal["po", "wo", "other"]
 
@@ -17,7 +17,7 @@ class MappingOutput(BaseModel):
     rpid: Optional[UUID] = None
     internal_taxonomy: Optional[str] = None
     factory_keyword: Optional[str] = None
-    mode_type: Optional[Literal["auto", "manual"]] = None
+    mode_type: Optional[str] = None
     regex_pattern: Optional[List[Optional[str]]] = None
 
 # # Final schema for POExtractedData
