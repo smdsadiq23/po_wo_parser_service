@@ -2,10 +2,11 @@ from fastapi import FastAPI, Depends, Header, HTTPException
 from fastapi.openapi.utils import get_openapi
 from fastapi.security import APIKeyHeader
 from app.api.v1 import po
+from app.api.v1 import wo
 from app.api.v1 import taxonomy_mapping
 from app.core.database import init_db
 
-app = FastAPI(title="PO/WO Parser Service")
+app = FastAPI(title="ReaderX")
 
 # Swagger auth setup: Define Authorization header as an API Key
 api_key_header = APIKeyHeader(name="Authorization", auto_error=False)
@@ -19,6 +20,7 @@ def secure_test(auth: str = Depends(api_key_header)):
 # Mount API routers
 app.include_router(taxonomy_mapping.router, prefix="/api/v1/taxonomy-mapping", tags=["Taxonomy Mapping"])
 app.include_router(po.router, prefix="/api/v1", tags=["PO Parser"])
+app.include_router(wo.router, prefix="/api/v1", tags=["WO Parser"])
 
 @app.on_event("startup")
 def on_startup():
@@ -31,7 +33,7 @@ def custom_openapi():
     openapi_schema = get_openapi(
         title=app.title,
         version="1.0.0",
-        description="PO/WO Parser with Auth Header",
+        description="Document Parser with Auth Header",
         routes=app.routes,
     )
     openapi_schema["components"]["securitySchemes"] = {
