@@ -1,7 +1,6 @@
 from fastapi import APIRouter, UploadFile, File, Form, Depends, HTTPException
 from sqlalchemy.orm import Session
 from uuid import uuid4
-# from typing import List, Dict
 import pdfplumber
 from io import BytesIO
 import re
@@ -20,10 +19,8 @@ def get_config_value(db, factory_id: str, doc_type: str, key: str, default: str 
     row = db.query(ParsingConfig).filter_by(factory_id=factory_id, doc_type=doc_type, config_key=key).first()
     return row.config_value if row else default
 
-
 def is_number(value: str) -> bool:
     return value and value.replace(",", "").replace(".", "").isdigit()
-
 
 def parse_date(value: str, input_format: str, output_format: str = "%Y-%m-%d") -> str:
     try:
@@ -33,16 +30,14 @@ def parse_date(value: str, input_format: str, output_format: str = "%Y-%m-%d") -
         print(f"[DEBUG] Failed to parse date '{value}' with format '{input_format}': {e}")
         return value  # Fallback to raw value
 
-
 def get_ignored_labels(db, factory_id: str, doc_type: str) -> set:
     ignored_rows = db.query(ParsingConfig).filter_by(
         factory_id=factory_id, doc_type=doc_type, config_key="ignored_label"
     ).all()
     return {r.config_value.lower() for r in ignored_rows}
 
-
-def parse_matrix_table(table, headers, metadata, ignored_labels, fty_color_regex, fty_color_no_regex, fty_style_regex, fty_style_no_regex):
-    result = []
+def parse_matrix_table(table, headers, metadata, ignored_labels, fty_color_regex, fty_color_no_regex, fty_style_regex, fty_style_no_regex, total_po_qty):
+    group_dict = {}
 
     raw_sizes = headers[1:]
     if raw_sizes and isinstance(raw_sizes[-1], str) and raw_sizes[-1].strip().lower() in {"total", "grand total"}:
@@ -93,30 +88,60 @@ def parse_matrix_table(table, headers, metadata, ignored_labels, fty_color_regex
             if match:
                 extracted_style_no = match.group(1).strip()
             else:
-                extracted_style_no = "N/A"                                
+                extracted_style_no = "N/A"
+
+        total_po_qty = row[-1].strip() if row[-1] else "N/A"
+
+        # Use extracted_style_no as group key
+        group_key = raw_code
+
+        if group_key not in group_dict:
+            group_dict[group_key] = []
 
         for idx, size in enumerate(size_headers, start=1):
             if idx >= len(row):
                 continue
             qty = row[idx]
             if is_number(qty):
-                item = {
-                    "Fty Color*": extracted_color,
-                    "Fty Color No.*": extracted_color_no,
-                    "Fty PO Line Item Id*": extracted_fty_po_line_item,
-                    "Fty Style*": extracted_style,
-                    "Fty Style No.*": extracted_style_no,
-                    "Size(dim1)*": size,
-                    **{k: v for k, v in metadata.items() if k not in {"Fty Color*", "Fty Color No.*", "Fty PO Line Item Id*"}},
-                    "Schedule Line Item Quantity*": qty.strip(),
-                }
-                result.append(item)
+                if len(group_dict[group_key]) == 0:
+                    # First row → full data
+                    item = {
+                        "WO No.*": raw_code,
+                        "Fty Color*": extracted_color,
+                        "Fty Color No.*": extracted_color_no,
+                        "Fty PO Line Item Id*": extracted_fty_po_line_item,
+                        "Fty Style*": extracted_style,
+                        "Fty Style No.*": extracted_style_no,
+                        "Size(dim1)*": size,
+                        **{k: v for k, v in metadata.items() if k not in {"Fty Color*", "Fty Color No.*", "Fty PO Line Item Id*"}},
+                        "Schedule Line Item Quantity*": qty.strip(),
+                        "Total_PO Schedule Line Item Quantity*": total_po_qty
+                    }
+                else:
+                    # Subsequent rows → blank fields except required
+                    item = {
+                        "WO No.*": "",
+                        "Fty Color*": "",
+                        "Fty Color No.*": "",
+                        "Fty PO Line Item Id*": "",
+                        "Fty Style*": "",
+                        "Fty Style No.*": "",
+                        "Size(dim1)*": size,
+                        "WO Line Item Id*": "",
+                        "WO Document Version No.*": "",
+                        "WO Document Status*": "",
+                        "Factory PO Number*": "",
+                        "Factory Material*": "",
+                        "Schedule Line Item Quantity*": qty.strip(),
+                        "Total_PO Schedule Line Item Quantity*": total_po_qty
+                    }
 
-    return result
+                group_dict[group_key].append(item)
 
+    return group_dict
 
-def parse_matrix_based(factory_id: str, pdf, db: Session, metadata: dict, ignored_labels: set, doc_type: str):
-    flat_rows = []
+def parse_matrix_based(factory_id: str, pdf, db: Session, metadata: dict, ignored_labels: set, doc_type: str, total_po_qty):
+    flat_rows_dict = {}
 
     header_keyword = get_config_value(db, factory_id, doc_type, "table_header_match", "Color/Size")
     color_column_label = get_config_value(db, factory_id, doc_type, "table_color_column", "Color").lower()
@@ -134,7 +159,6 @@ def parse_matrix_based(factory_id: str, pdf, db: Session, metadata: dict, ignore
 
         headers = next((row for row in table if row and any(header_keyword.lower() in (cell or "").lower() for cell in row)), table[0])
 
-        # Handle single-cell headers
         if len(headers) == 1 and isinstance(headers[0], str):
             headers = re.split(r"\s{2,}|\n", headers[0])
 
@@ -146,99 +170,18 @@ def parse_matrix_based(factory_id: str, pdf, db: Session, metadata: dict, ignore
             quantity_column_label in header_map
         )
 
-        if is_flat:
-            flat_rows.extend(parse_flat_table(table, header_map, metadata, ignored_labels))
-        else:
-            flat_rows.extend(parse_matrix_table(table, headers, metadata, ignored_labels, fty_color_regex, fty_color_no_regex, fty_style_regex, fty_style_no_regex))
+        if not is_flat:
+            group_dict = parse_matrix_table(table, headers, metadata, ignored_labels,
+                                            fty_color_regex, fty_color_no_regex,
+                                            fty_style_regex, fty_style_no_regex,
+                                            total_po_qty)
+            flat_rows_dict.update(group_dict)
 
-    return flat_rows
-
-
-def parse_flat_table(table, header_map, metadata, ignored_labels):
-    result = []
-    color_idx = header_map.get("color")
-    size_idx = header_map.get("size")
-    qty_idx = header_map.get("qty")
-    if None in (color_idx, size_idx, qty_idx):
-        return result
-
-    for row in table[1:]:
-        if not row or max(color_idx, size_idx, qty_idx) >= len(row):
-            continue
-        color = row[color_idx].strip().lower()
-        if not color or color in ignored_labels:
-            continue
-        result.append({
-            "Fty Color*": row[color_idx].strip(),
-            "Size(dim1)*": row[size_idx].strip(),
-            **metadata,
-            "Schedule Line Item Quantity*": row[qty_idx].strip()
-        })
-
-    return result
-
-def parse_edi_line_items(full_text, metadata, db: Session, factory_id: str, doc_type: str):
-    line_items = []
-
-    # Fetch EDI-specific regex pattern from DB
-    regex_pattern = get_config_value(db, factory_id, doc_type, "edi_regex_pattern")
-    if not regex_pattern:
-        print("[DEBUG] No EDI regex pattern found.")
-        return line_items
-
-    # Fetch EDI field mappings (group index per field)
-    edi_mappings = {}
-    rows = db.query(ParsingConfig).filter(
-        ParsingConfig.factory_id == factory_id,
-        ParsingConfig.doc_type == doc_type,
-        ParsingConfig.config_key.like("edi_field_%")
-    ).all()
-
-    for row in rows:
-        key = row.config_key.replace("edi_field_", "")
-        try:
-            index = int(row.config_value)
-            edi_mappings[key] = index
-        except ValueError:
-            raise HTTPException(status_code=400, detail=f"Invalid EDI field index for {row.config_key}")
-
-    if not edi_mappings:
-        print("[DEBUG] No EDI field mappings found.")
-        return line_items
-
-    # Match lines using regex
-    lines = re.findall(regex_pattern, full_text, re.MULTILINE)
-    if not lines:
-        print("[DEBUG] No EDI lines matched with regex.")
-        return line_items
-
-    print(f"[DEBUG] Found {len(lines)} EDI line items.")
-
-    # Output key mapping
-    output_keys = {
-        "color": get_config_value(db, factory_id, doc_type, "output_key_color", "Fty Color*"),
-        "size": get_config_value(db, factory_id, doc_type, "output_key_size", "Size(dim1)*"),
-        "qty": get_config_value(db, factory_id, doc_type, "output_key_qty", "Schedule Line Item Quantity*")
-    }
-
-    # Build each item
-    for groups in lines:
-        item = {**metadata}
-        for key, idx in edi_mappings.items():
-            try:
-                value = groups[idx].strip()
-                item[output_keys.get(key, key.title().replace("_", " "))] = value
-            except IndexError:
-                item[key] = "N/A"
-        line_items.append(item)
-
-    return line_items
-
+    return flat_rows_dict
 
 @router.post("/parse-wo-and-map")
 async def parse_wo_and_map(
     factory_id: str = Form(...),
-    # doc_type: str = Form(...),
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     user_id: str = Depends(get_current_user)
@@ -249,13 +192,12 @@ async def parse_wo_and_map(
     with pdfplumber.open(BytesIO(file_bytes)) as pdf:
         full_text = "\n".join([page.extract_text() for page in pdf.pages if page.extract_text()])
 
-    # Step 1: Extract metadata
     metadata = {}
     mappings = db.query(TaxonomyMapping).filter_by(factory_id=factory_id, doc_type="wo").all()
 
     for m in mappings:
         key = m.internal_taxonomy
-        ftykey =  m.factory_keyword
+        ftykey = m.factory_keyword
         if ftykey is not None:
             if m.mode_type == "auto":
                 if m.regex_pattern:
@@ -274,32 +216,34 @@ async def parse_wo_and_map(
             elif m.mode_type == "manual":
                 metadata[key] = m.factory_keyword
 
-    # Parse based on parser type
     parser_type = get_config_value(db, factory_id, "wo", "parser_type", "default")
-    flat_rows = []
+    total_po_qty = get_config_value(db, factory_id, "wo", "total_po_qty", "0")  # You can set this in ParsingConfig
+
+    flat_rows_dict = {}
 
     if parser_type == "matrix":
-        ignored_labels = get_ignored_labels(db, factory_id, "wo",)
-        flat_rows = parse_matrix_based(factory_id, pdf, db, metadata, ignored_labels, "wo",)
+        ignored_labels = get_ignored_labels(db, factory_id, "wo")
+        flat_rows_dict = parse_matrix_based(factory_id, pdf, db, metadata, ignored_labels, "wo", total_po_qty)
     elif parser_type == "edi":
-        flat_rows = parse_edi_line_items(full_text, metadata, db, factory_id, "wo",)
-    else:
-        ignored_labels = get_ignored_labels(db, factory_id, "wo",)
-        flat_rows = parse_matrix_based(factory_id, pdf, db, metadata, ignored_labels, "wo",)
+        # For now fallback → treat as matrix if needed
+        ignored_labels = get_ignored_labels(db, factory_id, "wo")
+        flat_rows_dict = parse_matrix_based(factory_id, pdf, db, metadata, ignored_labels, "wo", total_po_qty)
 
     # Fallback if no rows found
-    if not flat_rows:
-        flat_rows.append({
-            "Fty Color*": "N/A",
-            "Size(dim1)*": "N/A",
-            # **{k: v for k, v in metadata.items() if not re.match(r"Color No\..*|PO Line-Item\..*", k)},
-            "Schedule Line Item Quantity*": metadata.get("po qty", "N/A")
-        })
+    if not flat_rows_dict:
+        flat_rows_dict = {
+            "N/A": [{
+                "Fty Color*": "N/A",
+                "Size(dim1)*": "N/A",
+                "Schedule Line Item Quantity*": metadata.get("po qty", "N/A"),
+                "Total_PO Schedule Line Item Quantity*": total_po_qty
+            }]
+        }
 
     db.add(ExtractedData(
         rpid=rpid,
-        factory_id=factory_id,        
-        map_val=flat_rows,
+        factory_id=factory_id,
+        map_val=flat_rows_dict,
         creation_status="submitted",
         doc_type="wo"
     ))
@@ -307,6 +251,6 @@ async def parse_wo_and_map(
 
     return {
         "rpid": str(rpid),
-        "line_items": flat_rows,
-        "message": f"{len(flat_rows)} line items stored successfully"
+        "line_items": flat_rows_dict,
+        "message": f"{sum(len(v) for v in flat_rows_dict.values())} line items stored successfully"
     }
