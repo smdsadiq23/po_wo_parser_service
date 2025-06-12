@@ -1,7 +1,7 @@
 from fastapi import APIRouter, UploadFile, File, Form, Depends, HTTPException
 from sqlalchemy.orm import Session
 from uuid import uuid4
-from typing import List, Dict
+# from typing import List, Dict
 import pdfplumber
 from io import BytesIO
 import re
