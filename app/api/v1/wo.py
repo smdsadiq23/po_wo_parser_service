@@ -1,4 +1,4 @@
-from fastapi import APIRouter, UploadFile, File, Form, Depends, HTTPException
+from fastapi import APIRouter, UploadFile, File, Form, Depends, Query
 from sqlalchemy.orm import Session
 from uuid import uuid4
 import pdfplumber
@@ -245,7 +245,8 @@ async def parse_wo_and_map(
         factory_id=factory_id,
         map_val=flat_rows_dict,
         creation_status="submitted",
-        doc_type="wo"
+        doc_type="wo",
+        doc_name=file.filename
     ))
     db.commit()
 
@@ -253,4 +254,38 @@ async def parse_wo_and_map(
         "rpid": str(rpid),
         "line_items": flat_rows_dict,
         "message": f"{sum(len(v) for v in flat_rows_dict.values())} line items stored successfully"
+    }
+
+@router.get("/list-wo-extracted-data")
+def list_po_extracted_data(
+    factory_id: str = Query(..., description="Factory ID to filter extracted data"),
+    db: Session = Depends(get_db),
+    user_id: str = Depends(get_current_user)
+):
+    doc_type = "wo"
+
+    results = db.query(
+        ExtractedData.rpid,
+        ExtractedData.doc_name,
+        ExtractedData.created_on
+    ).filter(
+        ExtractedData.factory_id == factory_id,
+        ExtractedData.doc_type == doc_type
+    ).order_by(ExtractedData.created_on.desc()).all()
+
+    # Format result as list of dicts
+    data = [
+        {
+            "rpid": str(row.rpid),
+            "doc_name": row.doc_name,
+            "created_on": row.created_on.isoformat() if row.created_on else None
+        }
+        for row in results
+    ]
+
+    return {
+        "factory_id": factory_id,
+        "doc_type": doc_type,
+        "total_records": len(data),
+        "data": data
     }

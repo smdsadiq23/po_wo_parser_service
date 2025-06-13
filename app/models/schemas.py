@@ -1,15 +1,20 @@
 from pydantic import BaseModel
 from uuid import UUID
 from typing import Any, Literal, Optional, List
+from datetime import datetime
 
 # Pydantic input model for POST / create
-class MultiMappingInput(BaseModel):
-    factory_id: str
+class MappingItem(BaseModel):
     internal_taxonomy: str
     factory_keyword: str
-    mode_type: str
-    regex_pattern: Optional[List[Optional[str]]] = None
+    mode_type: Literal["auto", "manual"]
+    regex_pattern: Optional[List[Optional[str]]] = None   
+
+
+class MultiMappingInput(BaseModel):
+    factory_id: str
     doc_type: Literal["po", "wo", "other"]
+    data: List[MappingItem]
 
 
 # Pydantic model for single record read/write
@@ -20,6 +25,14 @@ class MappingOutput(BaseModel):
     mode_type: Optional[str] = None
     regex_pattern: Optional[List[Optional[str]]] = None
 
+
+class MappingPut(BaseModel):
+    internal_taxonomy: Optional[str] = None
+    factory_keyword: Optional[str] = None
+    mode_type: Optional[str] = None
+    regex_pattern: Optional[List[Optional[str]]] = None   
+
+
 # # Final schema for POExtractedData
 class ExtractedDataSchema(BaseModel):
     rpid: UUID
@@ -27,6 +40,9 @@ class ExtractedDataSchema(BaseModel):
     map_value: Any
     creation_status: Literal["submitted", "processed"]
     doc_type: Literal["po", "wo", "other"]
+    doc_name: str | None = None  # NEW
+    created_on: datetime  # NEW    
 
     class Config:
         from_attributes = True
+

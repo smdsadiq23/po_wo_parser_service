@@ -1,5 +1,5 @@
 # app/models/taxonomy_mapping.py
-from sqlalchemy import Column, String, Enum
+from sqlalchemy import Column, String, Enum, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 import uuid
 from .base import Base
@@ -14,3 +14,7 @@ class TaxonomyMapping(Base):
     mode_type = Column(Enum("auto", "manual", name="mode_type_enum"), nullable=False)
     regex_pattern = Column(JSONB, nullable=True)
     doc_type = Column(Enum("po", "wo", "other", name="doc_type_enum"), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint('factory_id', 'internal_taxonomy', 'doc_type', name='taxonomy_mapping_unique_val1_k'),
+    )    

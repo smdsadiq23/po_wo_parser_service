@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Enum
+from sqlalchemy import Column, String, Enum, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from app.core.database import Base
 import uuid
@@ -11,3 +11,7 @@ class ParsingConfig(Base):
     config_key = Column(String, nullable=False)
     config_value = Column(String, nullable=False)
     doc_type = Column(Enum("po", "wo", "other", name="doc_type_enum"), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint('factory_id', 'config_key', 'config_value', 'doc_type', name='po_parsing_config_unique_val1_k'),
+    ) 
