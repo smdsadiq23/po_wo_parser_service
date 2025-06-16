@@ -7,6 +7,9 @@ from io import BytesIO
 import re
 from datetime import datetime
 from app.auth.dependencies import get_current_user
+from fastapi.responses import StreamingResponse
+from openpyxl import load_workbook
+
 
 # Models and DB
 from app.core.database import get_db
@@ -39,6 +42,41 @@ def get_ignored_labels(db, factory_id: str, doc_type: str) -> set:
         factory_id=factory_id, doc_type=doc_type, config_key="ignored_label"
     ).all()
     return {r.config_value.lower() for r in ignored_rows}
+
+
+def fill_excel_template(template_path: str, data: list):
+
+    wb = load_workbook(filename=template_path)
+    ws = wb.active
+
+    # Get header map from Excel
+    header_row_idx = 1
+    header_cells = ws[header_row_idx]
+    header_map = {cell.value.strip() if cell.value else None: cell.column_letter for cell in header_cells}
+
+    # Clean up data keys to match Excel headers
+    clean_data = [
+        {k.strip(): v for k, v in item.items() if k and v}
+        for item in data
+    ]
+
+    # Append each item to Excel
+    # last_row = ws.max_row + 1
+    last_row = 2
+    print(last_row)
+    for item in clean_data:       
+        for key, value in item.items():
+            col_letter = header_map.get(key)
+            if col_letter:
+                print(last_row)
+                ws[f"{col_letter}{last_row}"] = value
+        last_row += 1
+
+    # Save to buffer
+    output = BytesIO()
+    wb.save(output)
+    output.seek(0)
+    return output.getvalue()
 
 
 # def process_ref_no(ref_no: str) -> list:
@@ -366,11 +404,17 @@ async def parse_po_and_map(
     ))
     db.commit()
 
-    return {
-        "rpid": str(rpid),
-        "line_items": flat_rows,
-        "message": f"{len(flat_rows)} line items stored successfully"
-    }
+    # Fill Excel Template
+    excel_template_path = "templates/CognitionX_PO_Template.xlsx"
+    filled_excel = fill_excel_template(excel_template_path, flat_rows)
+
+    return StreamingResponse(
+        BytesIO(filled_excel),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f"attachment; filename=PO_{factory_id}_{uuid4()}.xlsx"
+        }
+    )
 
 @router.get("/list-po-extracted-data")
 def list_po_extracted_data(
