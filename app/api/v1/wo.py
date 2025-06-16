@@ -8,7 +8,8 @@ from app.auth.dependencies import get_current_user
 from app.core.database import get_db
 from app.models.taxonomy_mapping import TaxonomyMapping
 from app.models.extracted_data import ExtractedData
-from app.utils.general_utils import get_config_value, get_ignored_labels, fill_excel_template
+from fastapi.responses import StreamingResponse
+from app.utils.general_utils import get_config_value, get_ignored_labels, generate_zip_file
 from app.utils.wo_utils import parse_matrix_based
 
 router = APIRouter()
@@ -85,11 +86,24 @@ async def parse_wo_and_map(
     ))
     db.commit()
 
-    return {
-        "rpid": str(rpid),
-        "line_items": flat_rows_dict,
-        "message": f"{sum(len(v) for v in flat_rows_dict.values())} line items stored successfully"
-    }
+    # return {
+    #     "rpid": str(rpid),
+    #     "line_items": flat_rows_dict,
+    #     "message": f"{sum(len(v) for v in flat_rows_dict.values())} line items stored successfully"
+    # }
+
+    # Generate ZIP of all WO Excel files
+    excel_template_path = "templates/CognitionX_WO_Template.xlsx"
+    zip_blob = generate_zip_file(excel_template_path, flat_rows_dict, 3, 4)
+
+    # Return ZIP file
+    return StreamingResponse(
+        BytesIO(zip_blob),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f"attachment; filename={file.filename.rsplit('.', 1)[0]}_WO_Files.zip"
+        }
+    )
 
 
 @router.get("/list-wo-extracted-data")

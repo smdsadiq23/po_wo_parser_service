@@ -4,6 +4,7 @@ from io import BytesIO
 from openpyxl import load_workbook
 from openpyxl.styles import Font
 from app.models.parsing_config import ParsingConfig
+import zipfile
 
 
 def get_config_value(db, factory_id: str, doc_type: str, key: str, default: str = None) -> str:
@@ -31,13 +32,13 @@ def get_ignored_labels(db, factory_id: str, doc_type: str) -> set:
     return {r.config_value.lower() for r in ignored_rows}
 
 
-def fill_excel_template(template_path: str, data: list):
+def fill_excel_template(template_path: str, data: list, header_row: int, firstrow: int):
 
     wb = load_workbook(filename=template_path)
     ws = wb.active
 
     # Get header map from Excel
-    header_row_idx = 1
+    header_row_idx = header_row
     header_cells = ws[header_row_idx]
     header_map = {cell.value.strip() if cell.value else None: cell.column_letter for cell in header_cells}
 
@@ -49,12 +50,13 @@ def fill_excel_template(template_path: str, data: list):
 
     # Append each item to Excel
     # last_row = ws.max_row + 1
-    last_row = 2
-    for item in clean_data:       
+    last_row = firstrow
+    for item in clean_data:
         for key, value in item.items():
+            print(key + ": " +  value)            
             col_letter = header_map.get(key)
             if col_letter:
-                ws[f"{col_letter}{last_row}"] = value
+                ws[f"{col_letter}{last_row}"] = value                
         last_row += 1
 
     # Add "END" to first column of new last row
@@ -68,6 +70,19 @@ def fill_excel_template(template_path: str, data: list):
     wb.save(output)
     output.seek(0)
     return output.getvalue()
+
+
+def generate_zip_file(template_path: str, data_dict: dict, header_row:int, first_row: int):
+
+    zip_buffer = BytesIO()
+
+    with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
+        for file_key, items in data_dict.items():
+            excel_blob = fill_excel_template(template_path, items, header_row, first_row)
+            zip_file.writestr(f"{file_key}.xlsx", excel_blob)
+
+    zip_buffer.seek(0)
+    return zip_buffer.getvalue()
 
 
 # def process_ref_no(ref_no: str) -> list:

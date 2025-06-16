@@ -110,9 +110,16 @@ async def parse_po_and_map(
     ))
     db.commit()
 
+    ## Return Json Data
+    # return {
+    #     "rpid": str(rpid),
+    #     "line_items": flat_rows,
+    #     "message": f"{len(flat_rows)} line items stored successfully"
+    # }  
+
     # Fill Excel Template
     excel_template_path = "templates/CognitionX_PO_Template.xlsx"
-    filled_excel = fill_excel_template(excel_template_path, flat_rows)
+    filled_excel = fill_excel_template(excel_template_path, flat_rows, 1, 2)
 
     return StreamingResponse(
         BytesIO(filled_excel),
