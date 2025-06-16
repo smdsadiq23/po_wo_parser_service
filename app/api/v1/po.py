@@ -125,7 +125,7 @@ async def parse_po_and_map(
         BytesIO(filled_excel),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={
-            "Content-Disposition": f"attachment; filename=PO_{file.filename.rsplit(".", 1)[0]}.xlsx"
+            "Content-Disposition": f"attachment; filename=PO_{file.filename.rsplit('.', 1)[0]}.xlsx"
         }
     )
 
