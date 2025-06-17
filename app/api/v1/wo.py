@@ -94,29 +94,17 @@ async def parse_wo_and_map(
     # }
 
     # Generate ZIP of all WO Excel files
-    excel_template_path = "templates/CognitionX_WO_Template.xlsx"
-
-    # Check if template exists
-    if not os.path.exists(excel_template_path):
-        raise HTTPException(
-            status_code=500,
-            detail=f"Excel template not found at {excel_template_path}"
-        )
-    
+    excel_template_path = "templates/CognitionX_WO_Template.xlsx"    
     zip_blob = generate_zip_file(excel_template_path, flat_rows_dict, 3, 4)
 
     # Return ZIP file
-    try:
-        return StreamingResponse(
-            BytesIO(zip_blob),
-            media_type="application/zip",
-            headers={
-                "Content-Disposition": f"attachment; filename={file.filename.rsplit('.', 1)[0]}_WO_Files.zip"
-            }
-        )    
-    except Exception as e:
-        print(f"[ERROR] ZIP streaming failed: {e}")
-        raise HTTPException(status_code=500, detail=f"Streaming error: {str(e)}")        
+    return StreamingResponse(
+        BytesIO(zip_blob),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f"attachment; filename={file.filename.rsplit('.', 1)[0]}_WO_Files.zip"
+        } 
+    )
 
 
 @router.get("/list-wo-extracted-data")
