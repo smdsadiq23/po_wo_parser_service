@@ -109,7 +109,7 @@ async def parse_wo_and_map(
 
 @router.get("/list-wo-extracted-data")
 def list_po_extracted_data(
-    factory_id: str = Query(..., description="Factory ID to filter extracted data"),
+    factory_id: str = Form(..., description="Factory Id to filter extracted data"),
     db: Session = Depends(get_db),
     user_id: str = Depends(get_current_user)
 ):
