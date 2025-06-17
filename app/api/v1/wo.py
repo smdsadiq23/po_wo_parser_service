@@ -96,12 +96,12 @@ async def parse_wo_and_map(
     # Generate ZIP of all WO Excel files
     excel_template_path = "templates/CognitionX_WO_Template.xlsx"
 
-    # # Check if template exists
-    # if not os.path.exists(excel_template_path):
-    #     raise HTTPException(
-    #         status_code=500,
-    #         detail=f"Excel template not found at {excel_template_path}"
-    #     )
+    # Check if template exists
+    if not os.path.exists(excel_template_path):
+        raise HTTPException(
+            status_code=500,
+            detail=f"Excel template not found at {excel_template_path}"
+        )
     
     zip_blob = generate_zip_file(excel_template_path, flat_rows_dict, 3, 4)
 
