@@ -2,6 +2,7 @@ from fastapi import APIRouter, UploadFile, HTTPException, File, Form, Depends, Q
 from sqlalchemy.orm import Session
 from uuid import uuid4
 import pdfplumber
+import os
 from io import BytesIO
 import re
 from app.auth.dependencies import get_current_user
@@ -100,7 +101,7 @@ async def parse_wo_and_map(
         raise HTTPException(
             status_code=500,
             detail=f"Excel template not found at {excel_template_path}"
-        )    
+        )
     
     zip_blob = generate_zip_file(excel_template_path, flat_rows_dict, 3, 4)
 
