@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Depends, Header, HTTPException
+from fastapi import FastAPI, Depends, HTTPException
 from fastapi.openapi.utils import get_openapi
 from fastapi.security import APIKeyHeader
 from app.api.v1 import po
