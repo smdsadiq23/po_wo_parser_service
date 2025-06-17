@@ -52,8 +52,7 @@ def fill_excel_template(template_path: str, data: list, header_row: int, firstro
     # last_row = ws.max_row + 1
     last_row = firstrow
     for item in clean_data:
-        for key, value in item.items():
-            print(key + ": " +  value)            
+        for key, value in item.items():          
             col_letter = header_map.get(key)
             if col_letter:
                 ws[f"{col_letter}{last_row}"] = value                
