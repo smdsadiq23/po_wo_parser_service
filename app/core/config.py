@@ -3,6 +3,7 @@ from pydantic_settings import BaseSettings
 import urllib.parse
 
 class Settings(BaseSettings):
+    ALLOWED_ORIGINS: list = ["http://localhost:3000"]
     DATABASE_URL: str
     MYSQL_USER: str
     MYSQL_PASSWORD: str

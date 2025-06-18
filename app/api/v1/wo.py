@@ -93,23 +93,28 @@ async def parse_wo_and_map(
     #     "message": f"{sum(len(v) for v in flat_rows_dict.values())} line items stored successfully"
     # }
 
-    # Generate ZIP of all WO Excel files
-    excel_template_path = "templates/CognitionX_WO_Template.xlsx"    
-    zip_blob = generate_zip_file(excel_template_path, flat_rows_dict, 3, 4)
+    # # Generate ZIP of all WO Excel files
+    # excel_template_path = "templates/CognitionX_WO_Template.xlsx"    
+    # zip_blob = generate_zip_file(excel_template_path, flat_rows_dict, 3, 4)
 
-    # Return ZIP file
-    return StreamingResponse(
-        BytesIO(zip_blob),
-        media_type="application/zip",
-        headers={
-            "Content-Disposition": f"attachment; filename={file.filename.rsplit('.', 1)[0]}_WO_Files.zip"
-        } 
-    )
+    # # Return ZIP file
+    # return StreamingResponse(
+    #     BytesIO(zip_blob),
+    #     media_type="application/zip",
+    #     headers={
+    #         "Content-Disposition": f"attachment; filename={file.filename.rsplit('.', 1)[0]}_WO_Files.zip"
+    #     } 
+    # )
+
+    return {
+        "rpid": str(rpid),
+        "message": f"{file.filename} processed successfully"
+    }     
 
 
-@router.get("/list-wo-extracted-data")
+@router.get("/list-wo-extracted-data/{factory_id}")
 def list_po_extracted_data(
-    factory_id: str = Query(..., description="Factory Id to filter extracted data"),
+    factory_id: str,
     db: Session = Depends(get_db),
     user_id: str = Depends(get_current_user)
 ):
@@ -140,3 +145,29 @@ def list_po_extracted_data(
         "total_records": len(data),
         "data": data
     }
+
+
+@router.get("/download-wo-zip/{rpid}")
+async def download_wo_zip(
+    rpid: str,
+    db: Session = Depends(get_db),
+    user_id: dict = Depends(get_current_user)
+):
+    result = db.query(ExtractedData).filter_by(rpid=rpid, doc_type="wo").first()
+    if not result:
+        raise HTTPException(status_code=404, detail="No record found for this RPID")
+
+    flat_rows_dict = result.map_val
+    doc_name = result.doc_name
+
+    # Fill template and generate ZIP
+    excel_template_path = "templates/CognitionX_WO_Template.xlsx"
+    zip_blob = generate_zip_file(excel_template_path, flat_rows_dict, 3, 4)
+
+    return StreamingResponse(
+        BytesIO(zip_blob),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f"attachment; filename=WO_{doc_name.rsplit('.', 1)[0]}.zip"
+        }
+    )

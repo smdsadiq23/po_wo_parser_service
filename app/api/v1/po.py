@@ -1,4 +1,4 @@
-from fastapi import APIRouter, UploadFile, File, Form, Depends, Query
+from fastapi import APIRouter, UploadFile, HTTPException, File, Form, Depends, Query
 from sqlalchemy.orm import Session
 from uuid import uuid4
 import pdfplumber
@@ -117,21 +117,26 @@ async def parse_po_and_map(
     #     "message": f"{len(flat_rows)} line items stored successfully"
     # }  
 
-    # Fill Excel Template
-    excel_template_path = "templates/CognitionX_PO_Template.xlsx"
-    filled_excel = fill_excel_template(excel_template_path, flat_rows, 1, 2)
+    # # Fill Excel Template
+    # excel_template_path = "templates/CognitionX_PO_Template.xlsx"
+    # filled_excel = fill_excel_template(excel_template_path, flat_rows, 1, 2)
 
-    return StreamingResponse(
-        BytesIO(filled_excel),
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={
-            "Content-Disposition": f"attachment; filename=PO_{file.filename.rsplit('.', 1)[0]}.xlsx"
-        }
-    )
+    # return StreamingResponse(
+    #     BytesIO(filled_excel),
+    #     media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    #     headers={
+    #         "Content-Disposition": f"attachment; filename=PO_{file.filename.rsplit('.', 1)[0]}.xlsx"
+    #     }
+    # )
 
-@router.get("/list-po-extracted-data")
+    return {
+        "rpid": str(rpid),
+        "message": f"{file.filename} processed successfully"
+    }    
+
+@router.get("/list-po-extracted-data/{factory_id}")
 def list_po_extracted_data(
-    factory_id: str = Query(..., description="Factory Id to filter extracted data"),
+    factory_id: str,
     db: Session = Depends(get_db),
     user_id: str = Depends(get_current_user)
 ):
@@ -162,3 +167,31 @@ def list_po_extracted_data(
         "total_records": len(data),
         "data": data
     }
+
+
+@router.get("/download-po-excel/{rpid}")
+async def download_po_excel(
+    rpid: str,
+    db: Session = Depends(get_db),
+    user_id: str = Depends(get_current_user)
+):
+    # Fetch stored data from DB
+    result = db.query(ExtractedData).filter_by(rpid=rpid, doc_type="po").first()
+    if not result:
+        raise HTTPException(status_code=404, detail="No data found for this RPID")
+
+    # Get flat rows and factory ID
+    flat_rows = result.map_val
+    doc_name = result.doc_name
+
+    # Fill Excel template
+    excel_template_path = "templates/CognitionX_PO_Template.xlsx"
+    filled_excel = fill_excel_template(excel_template_path, flat_rows, 1, 2)
+
+    return StreamingResponse(
+        BytesIO(filled_excel),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f"attachment; filename=PO_{doc_name}.xlsx"
+        }
+    )
