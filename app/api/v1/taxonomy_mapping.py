@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 from typing import List
 from app.core.database import get_db
 from app.models.taxonomy_mapping import TaxonomyMapping 
-from app.models.schemas import MultiMappingInput, MappingOutput, MappingPut
+from app.models.schemas import MultiMappingInput, MappingOutput, BaseResponse, MappingPut
 from app.auth.dependencies import get_current_user
 
 router = APIRouter()
@@ -44,9 +44,14 @@ def create_multi_mapping(payload: MultiMappingInput, db: Session = Depends(get_d
 
     return {"code": 1200, "message": f"{len(created)} mappings created", "data": created}
 
-@router.get("/{factory_id}/{doc_type}", response_model=List[MappingOutput])
+@router.get("/{factory_id}/{doc_type}", response_model=BaseResponse)
 def get_factory_mappings(factory_id: str, doc_type:str, db: Session = Depends(get_db), user_id: str = Depends(get_current_user)):
-    return db.query(TaxonomyMapping).filter_by(factory_id=factory_id, doc_type=doc_type).all()
+    data = db.query(TaxonomyMapping).filter_by(factory_id=factory_id, doc_type=doc_type).all()
+
+    return {
+        "code": 1200,
+        "data": data
+    }
 
 @router.put("/{factory_id}/{rpid}", response_model=MappingPut)
 def update_mapping(factory_id: str, rpid: UUID, data: MappingPut, db: Session = Depends(get_db), user_id: str = Depends(get_current_user)):

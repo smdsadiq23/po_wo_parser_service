@@ -23,7 +23,12 @@ class MappingOutput(BaseModel):
     internal_taxonomy: Optional[str] = None
     factory_keyword: Optional[str] = None
     mode_type: Optional[str] = None
-    regex_pattern: Optional[List[Optional[str]]] = None
+    regex_pattern: Optional[List[str]] = None 
+    
+
+class BaseResponse(BaseModel):
+    code: int = 1200
+    data: List[MappingOutput]
 
 
 class MappingPut(BaseModel):
