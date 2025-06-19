@@ -42,7 +42,7 @@ def create_multi_mapping(payload: MultiMappingInput, db: Session = Depends(get_d
             detail="Duplicate mapping already exists for given factory_id, internal_taxonomy, and doc_type."
         )
 
-    return {"message": f"{len(created)} mappings created", "data": created}
+    return {"code": 1200, "message": f"{len(created)} mappings created", "data": created}
 
 @router.get("/{factory_id}/{doc_type}", response_model=List[MappingOutput])
 def get_factory_mappings(factory_id: str, doc_type:str, db: Session = Depends(get_db), user_id: str = Depends(get_current_user)):
@@ -70,4 +70,4 @@ def delete_mapping(factory_id: str, rpid: UUID, db: Session = Depends(get_db), u
         raise HTTPException(status_code=404, detail="Mapping not found")
     db.delete(mapping)
     db.commit()
-    return {"detail": "Mapping deleted successfully"}
+    return {"code": 1200, "detail": "Mapping deleted successfully"}

@@ -27,6 +27,7 @@ class MappingOutput(BaseModel):
 
 
 class MappingPut(BaseModel):
+    code: int=1200
     internal_taxonomy: Optional[str] = None
     factory_keyword: Optional[str] = None
     mode_type: Optional[str] = None

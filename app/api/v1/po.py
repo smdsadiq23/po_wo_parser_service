@@ -130,6 +130,7 @@ async def parse_po_and_map(
     # )
 
     return {
+        "code": 1200,
         "rpid": str(rpid),
         "message": f"{file.filename} processed successfully"
     }    
@@ -162,6 +163,7 @@ def list_po_extracted_data(
     ]
 
     return {
+        "code": 1200,
         "factory_id": factory_id,
         "doc_type": doc_type,
         "total_records": len(data),
