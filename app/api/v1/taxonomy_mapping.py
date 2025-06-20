@@ -47,12 +47,11 @@ def create_multi_mapping(payload: MultiMappingInput, db: Session = Depends(get_d
 @router.get("/{factory_id}/{doc_type}", response_model=BaseResponse)
 def get_factory_mappings(factory_id: str, doc_type:str, db: Session = Depends(get_db), user_id: str = Depends(get_current_user)):
     data = db.query(TaxonomyMapping).filter_by(factory_id=factory_id, doc_type=doc_type).all()
-    return data
 
-    # return {
-    #     "code": 1200,
-    #     "data": data
-    # }
+    return {
+        "code": 1200,
+        "data": data
+    }
 
 @router.put("/{factory_id}/{rpid}", response_model=MappingPut)
 def update_mapping(factory_id: str, rpid: UUID, data: MappingPut, db: Session = Depends(get_db), user_id: str = Depends(get_current_user)):
