@@ -9,19 +9,19 @@ def parse_matrix_table(table, headers, metadata, ignored_labels, color_regex, co
     result = []
 
     raw_sizes = headers[1:]
+
     if raw_sizes and isinstance(raw_sizes[-1], str) and raw_sizes[-1].strip().lower() in {"total", "grand total"}:
         raw_sizes = raw_sizes[:-1]
     size_headers = [s.strip() if s else f"size_{i}" for i, s in enumerate(raw_sizes, start=1)]
-
+    
     polineitem = 1
     for row in table[1:]:
         if not row or len(row) < 2:
             continue
-
+                
         raw_code = row[0].strip() if row[0] else ""
-        qty_val = row[1].strip() if len(row) > 1 and row[1] else ""
-
-        if not raw_code or not qty_val or not is_number(qty_val) or raw_code.lower() in ignored_labels:
+        valid_qty_found = any(is_number(cell) for cell in row[1:] if isinstance(cell, str))
+        if not raw_code or not valid_qty_found or raw_code.lower() in ignored_labels:
             continue
 
         # Apply regex extraction based on config
@@ -109,7 +109,7 @@ def parse_matrix_based(factory_id: str, pdf, db: Session, metadata: dict, ignore
 
         # Handle single-cell headers
         if len(headers) == 1 and isinstance(headers[0], str):
-            headers = re.split(r"\s{2,}|\n", headers[0])
+            headers = re.split(r"\s{1,}|\n", headers[0])
 
         header_map = {h.strip().lower(): i for i, h in enumerate(headers) if h}
 

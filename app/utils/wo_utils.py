@@ -17,9 +17,9 @@ def parse_matrix_table(table, headers, metadata, ignored_labels, fty_color_regex
             continue
 
         raw_code = row[0].strip() if row[0] else ""
-        qty_val = row[1].strip() if len(row) > 1 and row[1] else ""
-
-        if not raw_code or not qty_val or not is_number(qty_val) or raw_code.lower() in ignored_labels:
+        has_valid_qty = any(isinstance(cell, str) and is_number(cell.strip()) for cell in row[1:])
+        
+        if not raw_code or not has_valid_qty or raw_code.lower() in ignored_labels:
             continue
 
         # Apply regex extraction based on config
