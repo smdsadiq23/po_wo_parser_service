@@ -14,6 +14,7 @@ class MappingItem(BaseModel):
 class MultiMappingInput(BaseModel):
     factory_id: str
     doc_type: Literal["po", "wo", "other"]
+    format_id: str
     data: List[MappingItem]
 
 
@@ -31,6 +32,11 @@ class BaseResponse(BaseModel):
     data: List[MappingOutput]
 
 
+class MappingGet(BaseModel):
+    code: int = 1200
+    format_ids: List[str]
+
+
 class MappingPut(BaseModel):
     code: int=1200
     internal_taxonomy: Optional[str] = None
@@ -46,8 +52,9 @@ class ExtractedDataSchema(BaseModel):
     map_value: Any
     creation_status: Literal["submitted", "processed"]
     doc_type: Literal["po", "wo", "other"]
-    doc_name: str | None = None  # NEW
-    created_on: datetime  # NEW    
+    doc_name: str | None = None 
+    created_on: datetime 
+    format_id: str
 
     class Config:
         from_attributes = True

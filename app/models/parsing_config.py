@@ -11,7 +11,8 @@ class ParsingConfig(Base):
     config_key = Column(String, nullable=False)
     config_value = Column(String, nullable=False)
     doc_type = Column(Enum("po", "wo", "other", name="doc_type_enum"), nullable=False)
+    format_id = Column(String, nullable=False)
 
     __table_args__ = (
-        UniqueConstraint('factory_id', 'config_key', 'config_value', 'doc_type', name='po_parsing_config_unique_val1_k'),
+        UniqueConstraint('factory_id', 'config_key', 'config_value', 'doc_type', 'format_id', name='po_parsing_config_unique_val1_k'),
     ) 

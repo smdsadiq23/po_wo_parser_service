@@ -15,3 +15,4 @@ class ExtractedData(Base):
     doc_type = Column(Enum("po", "wo", "other", name="doc_type_enum"), nullable=False)
     doc_name = Column(String, nullable=False) 
     created_on = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    format_id = Column(String, nullable=False) 

@@ -29,11 +29,11 @@ app.add_middleware(
 # Global Bearer Auth Scheme
 api_key_header = APIKeyHeader(name="Authorization", auto_error=False)
 
-@app.get("/secure-test")
-def secure_test(auth: Optional[str] = Depends(api_key_header)):
-    if not auth:
-        raise HTTPException(status_code=401, detail="Token missing")
-    return {"message": "Token received", "token": auth}
+# @app.get("/secure-test", tags=["Test Autorization"])
+# def secure_test(auth: Optional[str] = Depends(api_key_header)):
+#     if not auth:
+#         raise HTTPException(status_code=401, detail="Token missing")
+#     return {"message": "Token received", "token": auth}
 
 # Mount routers
 app.include_router(taxonomy_mapping.router, prefix="/api/v1/taxonomy-mapping", tags=["Taxonomy Mapping"])

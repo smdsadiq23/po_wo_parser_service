@@ -14,7 +14,8 @@ class TaxonomyMapping(Base):
     mode_type = Column(Enum("auto", "manual", name="mode_type_enum"), nullable=False)
     regex_pattern = Column(JSONB, nullable=True)
     doc_type = Column(Enum("po", "wo", "other", name="doc_type_enum"), nullable=False)
+    format_id = Column(String, nullable=False)
 
     __table_args__ = (
-        UniqueConstraint('factory_id', 'internal_taxonomy', 'doc_type', name='taxonomy_mapping_unique_val1_k'),
+        UniqueConstraint('factory_id', 'internal_taxonomy', 'doc_type', 'format_id', name='taxonomy_mapping_unique_val1_k'),
     )    

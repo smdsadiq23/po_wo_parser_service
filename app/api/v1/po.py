@@ -19,6 +19,7 @@ router = APIRouter()
 async def parse_po_and_map(
     factory_id: str = Form(...),
     # doc_type: str = Form(...),
+    format_id: str = Form(...),
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     user_id: str = Depends(get_current_user)
@@ -31,7 +32,7 @@ async def parse_po_and_map(
 
     # Step 1: Extract metadata
     metadata = {}
-    mappings = db.query(TaxonomyMapping).filter_by(factory_id=factory_id, doc_type="po").all()
+    mappings = db.query(TaxonomyMapping).filter_by(factory_id=factory_id, doc_type="po", format_id=format_id).all()
 
     # map_po_line_item_to_color_code = get_config_value(
     #     db, factory_id, "map_po_line_item_to_color_code", "False"
@@ -106,7 +107,8 @@ async def parse_po_and_map(
         map_val=flat_rows,
         creation_status="submitted",
         doc_type="po",
-        doc_name=file.filename
+        doc_name=file.filename,
+        format_id=format_id
     ))
     db.commit()
 
